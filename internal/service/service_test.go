@@ -196,6 +196,28 @@ func TestReleaseOutsideWindowRollsBackOccupancy(t *testing.T) {
 	}
 }
 
+func TestDelayedReleaseUsesReportedTime(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		registerCalibration(t, svc, "RS-001", sensor, now.Add(24*time.Hour), domain.CalibrationResultPassed)
+	}
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("装配失败: %v", err)
+	}
+
+	clock.now = now.Add(3 * time.Hour)
+	if err := svc.ReleaseTask("T-001", now); err != nil {
+		t.Fatalf("延迟上报时应按实际放行时间判断窗口，实际 %v", err)
+	}
+	task, _ := svc.store.GetTask("T-001")
+	if task.Status != domain.TaskStatusReleased || task.ActualReleaseTime == nil || !task.ActualReleaseTime.Equal(now) {
+		t.Fatalf("任务应按上报时间完成放行，实际 %+v", task)
+	}
+}
+
 func TestCalibrationExpiringNowIsUnavailable(t *testing.T) {
 	svc, clock := setupService(t)
 	now := clock.Now()
