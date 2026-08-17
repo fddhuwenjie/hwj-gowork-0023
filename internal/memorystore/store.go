@@ -57,6 +57,12 @@ func (s *Store) SaveCalibration(c domain.Calibration) error {
 	return nil
 }
 
+// GetLatestCalibration 返回指定探空仪、指定传感器类型中按业务校验时间
+// (CalibratedAt) 最新的一条校验记录。
+//
+// 校验结论以校验时间为准，与登记（提交）先后无关：乱序补录一条更早的历史
+// 校验不会覆盖更新的校验结论。当多条记录的 CalibratedAt 相同时，以
+// ValidUntil 更晚者作为当前有效结论，同样不依赖登记顺序。
 func (s *Store) GetLatestCalibration(radiosondeID, sensorType string) (domain.Calibration, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -64,12 +70,27 @@ func (s *Store) GetLatestCalibration(radiosondeID, sensorType string) (domain.Ca
 	if !ok {
 		return domain.Calibration{}, false
 	}
-	for i := len(cals) - 1; i >= 0; i-- {
-		if cals[i].SensorType == sensorType {
-			return cals[i], true
+	var latest domain.Calibration
+	found := false
+	for _, c := range cals {
+		if c.SensorType != sensorType {
+			continue
+		}
+		if !found || laterCalibration(c, latest) {
+			latest = c
+			found = true
 		}
 	}
-	return domain.Calibration{}, false
+	return latest, found
+}
+
+// laterCalibration 判断 a 是否比 b 是更新的校验结论：先比较 CalibratedAt，
+// 相同时再比较 ValidUntil。两者均不依赖登记顺序。
+func laterCalibration(a, b domain.Calibration) bool {
+	if !a.CalibratedAt.Equal(b.CalibratedAt) {
+		return a.CalibratedAt.After(b.CalibratedAt)
+	}
+	return a.ValidUntil.After(b.ValidUntil)
 }
 
 func (s *Store) SaveTask(t domain.MissionTask) error {

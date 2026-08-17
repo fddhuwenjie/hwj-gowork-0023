@@ -283,6 +283,91 @@ func TestOutOfOrderCalibrationUsesLatestTimestamp(t *testing.T) {
 	}
 }
 
+// TestBackfilledEarlierPassedButExpiredKeepsDeviceAvailable 复现线上症状：
+// 设备本处于校验有效期内，事后补录一条更早、本身已过期的合格校验。结论应仍以
+// 业务时间最新（仍在有效期内）的那条为准，设备不应从可用列表消失，装配不受影响。
+func TestBackfilledEarlierPassedButExpiredKeepsDeviceAvailable(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+
+	// 当前生效的校验：业务时间较新，仍在有效期内。
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		if err := svc.RegisterCalibration(domain.Calibration{
+			RadiosondeID: "RS-001",
+			SensorType:   sensor,
+			CalibratedAt: now.Add(-time.Hour),
+			ValidUntil:   now.Add(24 * time.Hour),
+			Result:       domain.CalibrationResultPassed,
+		}); err != nil {
+			t.Fatalf("登记最新校验失败: %v", err)
+		}
+	}
+	// 乱序补录一条更早的温度校验：合格，但 valid_until 已早于当前时间。
+	if err := svc.RegisterCalibration(domain.Calibration{
+		RadiosondeID: "RS-001",
+		SensorType:   domain.SensorTemperature,
+		CalibratedAt: now.Add(-48 * time.Hour),
+		ValidUntil:   now.Add(-24 * time.Hour),
+		Result:       domain.CalibrationResultPassed,
+	}); err != nil {
+		t.Fatalf("补录历史校验失败: %v", err)
+	}
+
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+
+	// 设备仍应可用：补录的过期记录不参与结论。
+	available, err := svc.ListAvailableRadiosondes()
+	if err != nil || len(available) != 1 || available[0].ID != "RS-001" {
+		t.Fatalf("补录过期旧记录后设备仍应可用，列表=%+v 错误=%v", available, err)
+	}
+	// 装配不应被乱序补录阻断。
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("装配应以最新合格校验为准，实际 %v", err)
+	}
+}
+
+// TestBackfilledNewerFailedOverridesPassed 确认反向也成立：补录一条业务时间
+// 更新的不合格校验时，结论应切换为不合格，设备不再可用。即“最新”始终按
+// CalibratedAt 判定，与登记顺序无关。
+func TestBackfilledNewerFailedOverridesPassed(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		if err := svc.RegisterCalibration(domain.Calibration{
+			RadiosondeID: "RS-001",
+			SensorType:   sensor,
+			CalibratedAt: now.Add(-48 * time.Hour),
+			ValidUntil:   now.Add(24 * time.Hour),
+			Result:       domain.CalibrationResultPassed,
+		}); err != nil {
+			t.Fatalf("登记历史校验失败: %v", err)
+		}
+	}
+	// 补录一条业务时间更新的不合格温度校验：结论应随之切换为不合格。
+	if err := svc.RegisterCalibration(domain.Calibration{
+		RadiosondeID: "RS-001",
+		SensorType:   domain.SensorTemperature,
+		CalibratedAt: now.Add(-time.Hour),
+		ValidUntil:   now.Add(24 * time.Hour),
+		Result:       domain.CalibrationResultFailed,
+	}); err != nil {
+		t.Fatalf("补录最新不合格校验失败: %v", err)
+	}
+
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+
+	available, err := svc.ListAvailableRadiosondes()
+	if err != nil || len(available) != 0 {
+		t.Fatalf("补录最新不合格校验后设备不应可用，列表=%+v 错误=%v", available, err)
+	}
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); !errors.Is(err, domain.ErrSensorCalibrationFailed) {
+		t.Fatalf("期望 ErrSensorCalibrationFailed，实际 %v", err)
+	}
+}
+
 func TestRadiosondeOccupiedByTwoUnfinishedTasks(t *testing.T) {
 	svc, clock := setupService(t)
 	now := clock.Now()
