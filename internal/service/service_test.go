@@ -247,6 +247,34 @@ func TestFailedRecoveryRetiresDevice(t *testing.T) {
 	}
 }
 
+func TestCompletedTaskDoesNotHideRecoveredRadiosonde(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		registerCalibration(t, svc, "RS-001", sensor, now.Add(24*time.Hour), domain.CalibrationResultPassed)
+	}
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("装配失败: %v", err)
+	}
+	if err := svc.ReleaseTask("T-001", now); err != nil {
+		t.Fatalf("放行失败: %v", err)
+	}
+	if err := svc.RecoverTask("T-001", domain.RecoveryResult{
+		RecoveryTime:     now.Add(2 * time.Hour),
+		TelemetryEndTime: now.Add(time.Hour),
+		Success:          true,
+	}); err != nil {
+		t.Fatalf("登记成功回收失败: %v", err)
+	}
+
+	available, err := svc.ListAvailableRadiosondes()
+	if err != nil || len(available) != 1 || available[0].ID != "RS-001" {
+		t.Fatalf("已成功回收的设备应重新出现在可用列表，列表=%+v 错误=%v", available, err)
+	}
+}
+
 func TestRadiosondeOccupiedByTwoUnfinishedTasks(t *testing.T) {
 	svc, clock := setupService(t)
 	now := clock.Now()

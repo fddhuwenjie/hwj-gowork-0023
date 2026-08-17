@@ -130,12 +130,7 @@ func (s *Store) GetActiveAssemblyByRadiosonde(radiosondeID string) (domain.Assem
 	defer s.mu.RUnlock()
 	for _, a := range s.assemblies {
 		if a.RadiosondeID == radiosondeID {
-			// 检查对应任务是否未结束
-			if task, ok := s.tasks[a.TaskID]; ok {
-				if task.Status == domain.TaskStatusAssembled || task.Status == domain.TaskStatusReleased {
-					return a, true
-				}
-			}
+			return a, true
 		}
 	}
 	return domain.AssemblyRecord{}, false
