@@ -177,9 +177,10 @@ func (s *Service) ReleaseTask(taskID string, releaseTime time.Time) error {
 		return domain.ErrInvalidTaskState
 	}
 
-	// 检查放行时间窗口
-	now := s.clock.Now()
-	if now.Before(task.WindowStart) || now.After(task.WindowEnd) {
+	// 检查放行时间窗口：以请求中上报的实际放行时间为准判定，
+	// 这样窗口结束后补录窗口内发生的放行仍可被接受，延迟录入不改变业务结果。
+	// 真正超出窗口（实际放行时间早于开始或晚于结束）的记录仍会被拒绝。
+	if releaseTime.Before(task.WindowStart) || releaseTime.After(task.WindowEnd) {
 		assembly, ok := s.store.GetAssemblyByTask(taskID)
 		if !ok {
 			return domain.ErrNoAssemblyRecord

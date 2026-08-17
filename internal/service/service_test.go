@@ -218,6 +218,40 @@ func TestDelayedReleaseUsesReportedTime(t *testing.T) {
 	}
 }
 
+func TestDelayedReleaseOutOfWindowStillRejected(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		registerCalibration(t, svc, "RS-001", sensor, now.Add(24*time.Hour), domain.CalibrationResultPassed)
+	}
+	// 窗口 [now-1h, now+1h]
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("装配失败: %v", err)
+	}
+
+	// 延迟到窗口结束后补录，且上报的实际放行时间本身也超出窗口（晚于结束）。
+	clock.now = now.Add(3 * time.Hour)
+	err := svc.ReleaseTask("T-001", now.Add(2*time.Hour))
+	if !errors.Is(err, domain.ErrReleaseTimeOutsideWindow) {
+		t.Fatalf("实际放行时间超出窗口仍应被拒绝，实际 %v", err)
+	}
+
+	// 拒绝时装配应完整撤销：任务回到 created，设备恢复 available，装配记录删除。
+	task, _ := svc.store.GetTask("T-001")
+	if task.Status != domain.TaskStatusCreated {
+		t.Fatalf("任务状态应回到 created，实际 %s", task.Status)
+	}
+	rs, _ := svc.store.GetRadiosonde("RS-001")
+	if rs.Status != domain.RadiosondeStatusAvailable {
+		t.Fatalf("设备状态应恢复 available，实际 %s", rs.Status)
+	}
+	if _, ok := svc.store.GetAssemblyByTask("T-001"); ok {
+		t.Fatal("被拒绝放行的装配记录应被删除")
+	}
+}
+
 func TestCalibrationExpiringNowIsUnavailable(t *testing.T) {
 	svc, clock := setupService(t)
 	now := clock.Now()
