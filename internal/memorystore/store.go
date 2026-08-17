@@ -1,7 +1,6 @@
 package memorystore
 
 import (
-	"sort"
 	"sync"
 
 	"radiosonde-release-service/internal/domain"
@@ -55,10 +54,6 @@ func (s *Store) SaveCalibration(c domain.Calibration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calibrations[c.RadiosondeID] = append(s.calibrations[c.RadiosondeID], c)
-	// 保持按时间升序排序
-	sort.Slice(s.calibrations[c.RadiosondeID], func(i, j int) bool {
-		return s.calibrations[c.RadiosondeID][i].CalibratedAt.Before(s.calibrations[c.RadiosondeID][j].CalibratedAt)
-	})
 	return nil
 }
 

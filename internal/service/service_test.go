@@ -247,6 +247,42 @@ func TestFailedRecoveryRetiresDevice(t *testing.T) {
 	}
 }
 
+func TestOutOfOrderCalibrationUsesLatestTimestamp(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		if err := svc.RegisterCalibration(domain.Calibration{
+			RadiosondeID: "RS-001",
+			SensorType:   sensor,
+			CalibratedAt: now.Add(-time.Hour),
+			ValidUntil:   now.Add(24 * time.Hour),
+			Result:       domain.CalibrationResultPassed,
+		}); err != nil {
+			t.Fatalf("登记最新校验失败: %v", err)
+		}
+	}
+	if err := svc.RegisterCalibration(domain.Calibration{
+		RadiosondeID: "RS-001",
+		SensorType:   domain.SensorTemperature,
+		CalibratedAt: now.Add(-2 * time.Hour),
+		ValidUntil:   now.Add(20 * time.Hour),
+		Result:       domain.CalibrationResultFailed,
+	}); err != nil {
+		t.Fatalf("补录历史校验失败: %v", err)
+	}
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+
+	available, err := svc.ListAvailableRadiosondes()
+	if err != nil || len(available) != 1 || available[0].ID != "RS-001" {
+		t.Fatalf("补录旧记录后设备仍应可用，列表=%+v 错误=%v", available, err)
+	}
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("装配应以业务时间最新的合格校验为准，实际 %v", err)
+	}
+}
+
 func TestRadiosondeOccupiedByTwoUnfinishedTasks(t *testing.T) {
 	svc, clock := setupService(t)
 	now := clock.Now()
