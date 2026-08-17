@@ -230,9 +230,7 @@ func (s *Service) RecoverTask(taskID string, recovery domain.RecoveryResult) err
 
 	// 保存回收结果
 	recovery.TaskID = taskID
-	if recovery.RadiosondeID == "" {
-		recovery.RadiosondeID = assembly.RadiosondeID
-	}
+	recovery.RadiosondeID = assembly.RadiosondeID
 	if err := s.store.SaveRecovery(recovery); err != nil {
 		return err
 	}
@@ -244,7 +242,7 @@ func (s *Service) RecoverTask(taskID string, recovery domain.RecoveryResult) err
 	}
 
 	// 释放设备
-	radiosonde, ok := s.store.GetRadiosonde(recovery.RadiosondeID)
+	radiosonde, ok := s.store.GetRadiosonde(assembly.RadiosondeID)
 	if ok {
 		if recovery.Success {
 			radiosonde.Status = domain.RadiosondeStatusAvailable
