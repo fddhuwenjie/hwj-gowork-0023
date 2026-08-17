@@ -178,8 +178,7 @@ func (s *Service) ReleaseTask(taskID string, releaseTime time.Time) error {
 	}
 
 	// 检查放行时间窗口
-	now := s.clock.Now()
-	if now.Before(task.WindowStart) || now.After(task.WindowEnd) {
+	if releaseTime.Before(task.WindowStart) || releaseTime.After(task.WindowEnd) {
 		assembly, ok := s.store.GetAssemblyByTask(taskID)
 		if !ok {
 			return domain.ErrNoAssemblyRecord
