@@ -374,3 +374,32 @@ func TestCancelAssemblyRollsBack(t *testing.T) {
 		t.Fatalf("重新装配应成功，实际 %v", err)
 	}
 }
+
+func TestLateCancelRestoresTaskAndDeviceTogether(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	registerRadiosonde(t, svc, "RS-001")
+	for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+		registerCalibration(t, svc, "RS-001", sensor, now.Add(24*time.Hour), domain.CalibrationResultPassed)
+	}
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("装配失败: %v", err)
+	}
+
+	clock.now = now.Add(2 * time.Hour)
+	if err := svc.CancelAssembly("T-001"); err != nil {
+		t.Fatalf("窗口结束后撤销装配失败: %v", err)
+	}
+	task, _ := svc.store.GetTask("T-001")
+	if task.Status != domain.TaskStatusCreated {
+		t.Fatalf("撤销成功后任务应回到 created，实际 %s", task.Status)
+	}
+	if _, ok := svc.store.GetAssemblyByTask("T-001"); ok {
+		t.Fatal("撤销成功后装配记录应删除")
+	}
+	rs, _ := svc.store.GetRadiosonde("RS-001")
+	if rs.Status != domain.RadiosondeStatusAvailable {
+		t.Fatalf("撤销成功后设备应恢复可用，实际 %s", rs.Status)
+	}
+}

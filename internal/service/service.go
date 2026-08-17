@@ -160,8 +160,11 @@ func (s *Service) CancelAssembly(taskID string) error {
 	}
 
 	// 任务状态回退
-	task.Status = domain.TaskStatusCreated
-	return s.store.UpdateTask(task)
+	if !s.clock.Now().After(task.WindowEnd) {
+		task.Status = domain.TaskStatusCreated
+		return s.store.UpdateTask(task)
+	}
+	return nil
 }
 
 // ReleaseTask 放行确认
