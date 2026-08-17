@@ -247,6 +247,41 @@ func TestFailedRecoveryRetiresDevice(t *testing.T) {
 	}
 }
 
+func TestRecoveryUsesAssembledRadiosonde(t *testing.T) {
+	svc, clock := setupService(t)
+	now := clock.Now()
+	for _, id := range []string{"RS-A", "RS-B"} {
+		registerRadiosonde(t, svc, id)
+		for _, sensor := range []string{domain.SensorTemperature, domain.SensorHumidity, domain.SensorPressure} {
+			registerCalibration(t, svc, id, sensor, now.Add(24*time.Hour), domain.CalibrationResultPassed)
+		}
+	}
+	createTask(t, svc, "T-001", now.Add(-time.Hour), now.Add(time.Hour))
+	if err := svc.AssembleRadiosonde("T-001", "RS-A"); err != nil {
+		t.Fatalf("装配失败: %v", err)
+	}
+	if err := svc.ReleaseTask("T-001", now); err != nil {
+		t.Fatalf("放行失败: %v", err)
+	}
+	if err := svc.RecoverTask("T-001", domain.RecoveryResult{
+		RadiosondeID:     "RS-B",
+		RecoveryTime:     now.Add(2 * time.Hour),
+		TelemetryEndTime: now.Add(time.Hour),
+		Success:          true,
+	}); err != nil {
+		t.Fatalf("登记回收失败: %v", err)
+	}
+
+	recovery, _ := svc.store.GetRecoveryByTask("T-001")
+	if recovery.RadiosondeID != "RS-A" {
+		t.Fatalf("回收结果应关联实际装配设备 RS-A，实际 %s", recovery.RadiosondeID)
+	}
+	rsA, _ := svc.store.GetRadiosonde("RS-A")
+	if rsA.Status != domain.RadiosondeStatusAvailable {
+		t.Fatalf("实际回收的 RS-A 应恢复可用，实际 %s", rsA.Status)
+	}
+}
+
 func TestRadiosondeOccupiedByTwoUnfinishedTasks(t *testing.T) {
 	svc, clock := setupService(t)
 	now := clock.Now()
