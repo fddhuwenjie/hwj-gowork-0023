@@ -130,6 +130,8 @@ func (s *Service) AssembleRadiosonde(taskID, radiosondeID string) error {
 }
 
 // CancelAssembly 撤销装配
+// 装配记录、设备占用与任务状态三处一起恢复到装配前，窗口内外行为一致，
+// 不允许出现设备已释放、装配记录已删但任务仍停留在 assembled 的半成功状态。
 func (s *Service) CancelAssembly(taskID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -146,23 +148,24 @@ func (s *Service) CancelAssembly(taskID string) error {
 	if !ok {
 		return domain.ErrNoAssemblyRecord
 	}
-
-	// 释放设备
 	radiosonde, ok := s.store.GetRadiosonde(assembly.RadiosondeID)
-	if ok {
-		radiosonde.Status = domain.RadiosondeStatusAvailable
-		_ = s.store.SaveRadiosonde(radiosonde)
+	if !ok {
+		return domain.ErrRadiosondeNotFound
 	}
 
 	// 删除装配记录
 	if err := s.store.DeleteAssembly(taskID); err != nil {
 		return err
 	}
-
-	// 任务状态回退
-	if !s.clock.Now().After(task.WindowEnd) {
-		task.Status = domain.TaskStatusCreated
-		return s.store.UpdateTask(task)
+	// 释放设备
+	radiosonde.Status = domain.RadiosondeStatusAvailable
+	if err := s.store.SaveRadiosonde(radiosonde); err != nil {
+		return err
+	}
+	// 任务状态回退（窗口内外一致，均回到 created）
+	task.Status = domain.TaskStatusCreated
+	if err := s.store.UpdateTask(task); err != nil {
+		return err
 	}
 	return nil
 }

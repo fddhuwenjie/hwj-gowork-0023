@@ -402,4 +402,13 @@ func TestLateCancelRestoresTaskAndDeviceTogether(t *testing.T) {
 	if rs.Status != domain.RadiosondeStatusAvailable {
 		t.Fatalf("撤销成功后设备应恢复可用，实际 %s", rs.Status)
 	}
+
+	// 窗口外撤销应与窗口内结果一致：三处状态全部恢复后，任务可被再次装配，
+	// 而不是停留在 assembled 导致再次处理时提示“没有装配记录”。
+	if err := svc.CancelAssembly("T-001"); !errors.Is(err, domain.ErrInvalidTaskState) {
+		t.Fatalf("撤销后任务已回 created，重复撤销应返回 ErrInvalidTaskState，实际 %v", err)
+	}
+	if err := svc.AssembleRadiosonde("T-001", "RS-001"); err != nil {
+		t.Fatalf("窗口外撤销后应可重新装配，实际 %v", err)
+	}
 }
